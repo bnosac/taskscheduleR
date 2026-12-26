@@ -31,8 +31,6 @@ taskschedulerAddin <- function(RscriptRepository,
     saveRDS(datefmt, file = local_dateformat)
   }
   
-  check <- NULL
-  
   ui <- miniUI::miniPage(
     # Shiny fileinput resethandler
     shiny::tags$script('
@@ -83,8 +81,29 @@ taskschedulerAddin <- function(RscriptRepository,
     )
     )
   
+  server <- taskscheduler_addin_server(
+    RscriptRepository = RscriptRepository,
+    current_repo = current_repo,
+    local_dateformat = local_dateformat,
+    datefmt = datefmt,
+    debug = debug
+  )
+
+  # Use a modal dialog as a viewr.
+  viewer <- shiny::dialogViewer("Task ScheduleR", width = 700, height = 600)
+  shiny::runGadget(ui, server, viewer = viewer)
+}
+
+taskscheduler_addin_server <- function(RscriptRepository,
+                                       current_repo,
+                                       local_dateformat,
+                                       datefmt,
+                                       debug = TRUE) {
+  check <- NULL
+  pending_delete <- NULL
+
   # Server code for the gadget.
-  server <- function(input, output, session) {
+  function(input, output, session) {
     
     # Ui element for fileinput
     output$fileSelect <- shiny::renderUI({
@@ -206,10 +225,34 @@ taskschedulerAddin <- function(RscriptRepository,
     # DELETE
     ###########################
     shiny::observeEvent(input$Delete, {
-      taskscheduler_delete(taskname = input$getFiles)
-      try(file.remove(file.path(RscriptRepository, input$getFiles)))
-      shiny::updateSelectInput(session, inputId="getFiles", choices = list.files(RscriptRepository, pattern = ".R$|.r$"))
-      
+      shiny::req(input$getFiles)
+      pending_delete <<- input$getFiles
+      script_path <- file.path(RscriptRepository, pending_delete)
+      shiny::showModal(shiny::modalDialog(
+        title = "Confirm task deletion",
+        shiny::p(
+          sprintf(
+            "Deleting task '%s' will permanently delete the R script '%s' from the Rscript repository. Are you sure you wish to do this?",
+            pending_delete,
+            script_path
+          )
+        ),
+        footer = shiny::tagList(
+          shiny::modalButton("Cancel"),
+          shiny::actionButton("confirm_delete", "Delete task and script", class = "btn-danger")
+        )
+      ))
+    })
+
+    shiny::observeEvent(input$confirm_delete, {
+      shiny::req(pending_delete)
+      shiny::req(isTRUE(input$confirm_delete > 0))
+      taskname <- pending_delete
+      pending_delete <<- NULL
+      shiny::removeModal()
+      taskscheduler_delete(taskname = taskname)
+      try(file.remove(file.path(RscriptRepository, taskname)))
+      shiny::updateSelectInput(session, inputId = "getFiles", choices = list.files(RscriptRepository, pattern = ".R$|.r$"))
     })
     
     # Listen for the 'done' event. This event will be fired when a user
@@ -223,9 +266,5 @@ taskschedulerAddin <- function(RscriptRepository,
       shiny::stopApp()
     })
   }
-  
-  # Use a modal dialog as a viewr.
-  viewer <- shiny::dialogViewer("Task ScheduleR", width = 700, height = 600)
-  shiny::runGadget(ui, server, viewer = viewer)
 }
 
